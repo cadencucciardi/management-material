@@ -7,6 +7,7 @@ in the browser. Nothing in the game is rebuilt or changed; the output is uploade
 
 usage: build_web.py <tag> <mac.zip> <out_dir>
 """
+import glob
 import io
 import json
 import os
@@ -77,7 +78,24 @@ def main(tag, mac_zip, out):
         f.write(pck)
     sizes["game.pck"] = len(pck)
     version = re.sub(r"^[^0-9]*", "", tag)
-    build = {"tag": tag, "version": version, "engine": engine, "files": {k: sizes[k] for k in ("godot.wasm", "game.pck")}}
+    files = ["godot.wasm", "game.pck"]
+    # phone browsers get the game with ETC2/ASTC textures when the release has one, and that pack fetches the voice
+    # lines (voice.pck) itself once it runs (release.sh uploads both before the Mac zip); the player picks mobile.pck on
+    # phones and tablets
+    for kind in ("mobile", "voice"):
+        got = glob.glob(os.path.join(os.path.dirname(os.path.abspath(mac_zip)), f"*-web-{kind}.pck"))
+        if not got:
+            continue
+        with open(got[0], "rb") as f:
+            mdata = f.read()
+        if mdata[:4] != b"GDPC" or struct.unpack("<4s4I", mdata[:20])[2:] != (major, minor, patch):
+            sys.exit(f"{got[0]} isn't a Godot {engine} pack")
+        with open(os.path.join(out, f"web-{kind}.pck"), "wb") as f:
+            f.write(mdata)
+        sizes[f"{kind}.pck"] = len(mdata)
+        files.append(f"{kind}.pck")
+        print(f"{kind} pack {os.path.basename(got[0])}: {len(mdata)} bytes")
+    build = {"tag": tag, "version": version, "engine": engine, "files": {k: sizes[k] for k in files}}
     with open(os.path.join(out, "web-build.json"), "w") as f:
         json.dump(build, f)
     print(json.dumps(build))
